@@ -25,9 +25,10 @@
       this.policy = opts.policy || 'etd';
       this.parking = opts.parking || 'stay';
       this.hold = opts.hold === undefined ? 10 : opts.hold;
+      this.banks = 1;
       this.cars = [];
       for (let i = 0; i < scn.cars; i++) {
-        this.cars.push({ id: i, pos: i === 0 ? 0 : Math.round(i * (this.N - 1) / scn.cars), vel: 0, dir: 0, ph: 'idle', timer: 0, riders: [], oos: false, target: null, park: null, served: 0, door: 0, lastFloor: 0, off: false, dist: 0 });
+        this.cars.push({ id: i, pos: i === 0 ? 0 : Math.round(i * (this.N - 1) / scn.cars), vel: 0, dir: 0, ph: 'idle', timer: 0, riders: [], oos: false, target: null, park: null, served: 0, door: 0, lastFloor: 0, off: false, dist: 0, bank: 0 });
       }
       this.waiting = []; this.done = []; this.nextId = 1;
       this.assign = {}; // key f*2+(dir>0?1:0) -> car id
@@ -43,10 +44,21 @@
       if (pol === 'dest') for (const p of this.waiting) this.assignDest(p);
       else if (pol !== 'manual') {
         const seen = {};
-        for (const p of this.waiting) { const k = this.key(p.o, p.dir); if (!seen[k]) { seen[k] = 1; this.assignCall(p.o, p.dir); } }
+        for (const p of this.waiting) { const k = this.key(p.o, p.dir, p.bank); if (!seen[k]) { seen[k] = 1; this.assignCall(p.o, p.dir, p.bank); } }
       }
     }
-    key(f, d) { return f * 2 + (d > 0 ? 1 : 0); }
+    key(f, d, b) { return (f * 2 + (d > 0 ? 1 : 0)) * 8 + (b || 0); }
+    kF(k) { return k >> 4; } kD(k) { return ((k >> 3) & 1) ? 1 : -1; } kB(k) { return k & 7; }
+    bankOf(f) { if (this.banks <= 1 || f <= 0) return 0; return Math.min(this.banks - 1, Math.floor((f - 1) / ((this.N - 1) / this.banks))); }
+    can(c, p) { return this.banks <= 1 || p.bank === c.bank; }
+    setBanks(n) {
+      n = Math.max(1, Math.min(n, this.cars.length, 3)); if (n === this.banks) return;
+      this.banks = n; this.assign = {};
+      this.cars.forEach(c => { c.bank = n > 1 ? c.id % n : 0; });
+      for (const p of this.waiting) { p.bank = n > 1 ? this.bankOf(p.o > 0 ? p.o : p.d) : 0; p.car = -1; }
+      if (this.policy === 'dest') for (const p of this.waiting) this.assignDest(p);
+      else if (this.policy !== 'manual') { const seen = {}; for (const p of this.waiting) { const k = this.key(p.o, p.dir, p.bank); if (!seen[k]) { seen[k] = 1; this.assignCall(p.o, p.dir, p.bank); } } }
+    }
     rates() { const r = this.scn.profile(this.t / 60), k = this.scn.scale || 1; return { up: r.up * k, down: r.down * k, inter: r.inter * k }; }
 
     // ---------- demand ----------
@@ -54,7 +66,9 @@
       const r = this.rates(); // pax/min {up, down, inter}
       const N = this.N;
       const mk = (o, d) => {
-        const p = { id: this.nextId++, o, d, dir: d > o ? 1 : -1, t0: this.t, tBoard: null, tDone: null, car: -1 };
+        let fin = null;
+        if (this.banks > 1 && o > 0 && d > 0 && this.bankOf(o) !== this.bankOf(d)) { fin = d; d = 0; }
+        const p = { id: this.nextId++, o, d, dir: d > o ? 1 : -1, t0: this.t, tBoard: null, tDone: null, car: -1, bank: this.banks > 1 ? this.bankOf(o > 0 ? o : d) : 0, fin };
         this.waiting.push(p);
         this.newPax(p);
       };
@@ -73,8 +87,8 @@
     newPax(p) {
       if (this.policy === 'dest') this.assignDest(p);
       else if (this.policy !== 'manual') {
-        const k = this.key(p.o, p.dir);
-        if (this.assign[k] === undefined) this.assignCall(p.o, p.dir);
+        const k = this.key(p.o, p.dir, p.bank);
+        if (this.assign[k] === undefined) this.assignCall(p.o, p.dir, p.bank);
       }
     }
 
@@ -85,19 +99,19 @@
       for (const p of c.riders) drops.push({ f: p.d, id: p.id });
       if (this.policy === 'dest') {
         for (const p of this.waiting) if (p.car === c.id) {
-          const k = this.key(p.o, p.dir);
+          const k = this.key(p.o, p.dir, p.bank);
           (picks[k] = picks[k] || { f: p.o, dir: p.dir, pax: [] }).pax.push({ dest: p.d, id: p.id });
         }
       } else {
         for (const k in this.assign) if (this.assign[k] === c.id) {
-          const f = k >> 1, dir = (k & 1) ? 1 : -1;
-          const n = this.waiting.filter(p => p.o === f && p.dir === dir).length;
+          const f = this.kF(k), dir = this.kD(k), bk = this.kB(k);
+          const n = this.waiting.filter(p => p.o === f && p.dir === dir && p.bank === bk).length;
           const pax = []; for (let i = 0; i < Math.max(1, n); i++) pax.push({ dest: null, id: 'c' + k + '_' + i });
           picks[k] = { f, dir, pax };
         }
       }
       if (extra) {
-        const k = this.key(extra.o, extra.dir);
+        const k = this.key(extra.o, extra.dir, extra.bank);
         const e = picks[k] = picks[k] || { f: extra.o, dir: extra.dir, pax: [] };
         e.pax = e.pax.concat([{ dest: extra.dest, id: extra.id }]);
       }
@@ -181,9 +195,9 @@
 
     // ---------- assignment ----------
     liveCars() { return this.cars.filter(c => !c.oos && !c.off); }
-    assignCall(f, dir) {
-      const k = this.key(f, dir);
-      const cars = this.liveCars(); if (!cars.length) return;
+    assignCall(f, dir, bank) {
+      const k = this.key(f, dir, bank);
+      const cars = this.liveCars().filter(c => this.banks <= 1 || c.bank === bank); if (!cars.length) return;
       let best = null, bs = -Infinity;
       if (this.policy === 'nearest') {
         const N = this.N;
@@ -208,8 +222,7 @@
           best = cars[z];
         }
       } else { // etd
-        const nw = this.waiting.filter(p => p.o === f && p.dir === dir).length;
-        const extra = { o: f, dir, dest: null, id: 'new' };
+        const extra = { o: f, dir, dest: null, id: 'new', bank };
         for (const c of cars) { const s = -this.costOf(c, extra) - (c.riders.length >= CFG.cap ? 100 : 0); if (s > bs) { bs = s; best = c; } }
       }
       if (best) this.assign[k] = best.id;
@@ -222,7 +235,7 @@
           const cur = this.cars[p.car];
           if (cur.oos || (cur.pos === p.o && cur.ph !== 'idle') ) continue;
           const old = p.car; p.car = -1;
-          const sc = this.liveCars().map(c => ({ c, s: -this.costOf(c, { o: p.o, dir: p.dir, dest: p.d, id: p.id }) }));
+          const sc = this.liveCars().filter(c => this.banks <= 1 || c.bank === p.bank).map(c => ({ c, s: -this.costOf(c, { o: p.o, dir: p.dir, dest: p.d, id: p.id, bank: p.bank }) }));
           p.car = old;
           const me = sc.find(x => x.c.id === old), best = sc.reduce((a, b) => b.s > a.s ? b : a);
           if (best.c.id !== old && (!me || best.s > me.s + 8)) p.car = best.c.id;
@@ -230,13 +243,13 @@
       } else if (this.policy === 'etd') {
         const done = {};
         for (const p of this.waiting) {
-          const k = this.key(p.o, p.dir); if (done[k]) continue; done[k] = 1;
+          const k = this.key(p.o, p.dir, p.bank); if (done[k]) continue; done[k] = 1;
           const cid = this.assign[k]; if (cid === undefined) continue;
           const cur = this.cars[cid];
           if (cur.oos || (cur.pos === p.o && cur.ph !== 'idle')) continue;
-          const extra = { o: p.o, dir: p.dir, dest: null, id: 'new' };
+          const extra = { o: p.o, dir: p.dir, dest: null, id: 'new', bank: p.bank };
           delete this.assign[k];
-          const sc = this.liveCars().map(c => ({ c, s: -this.costOf(c, extra) }));
+          const sc = this.liveCars().filter(c => this.banks <= 1 || c.bank === p.bank).map(c => ({ c, s: -this.costOf(c, extra) }));
           this.assign[k] = cid;
           const me = sc.find(x => x.c.id === cid), best = sc.reduce((a, b) => b.s > a.s ? b : a);
           if (best.c.id !== cid && (!me || best.s > me.s + 8)) this.assign[k] = best.c.id;
@@ -244,10 +257,10 @@
       }
     }
     assignDest(p) {
-      const cars = this.liveCars(); if (!cars.length) return;
+      const cars = this.liveCars().filter(c => this.banks <= 1 || c.bank === p.bank); if (!cars.length) return;
       let best = null, bs = -Infinity;
       for (const c of cars) {
-        const extra = { o: p.o, dir: p.dir, dest: p.d, id: p.id };
+        const extra = { o: p.o, dir: p.dir, dest: p.d, id: p.id, bank: p.bank };
         const grouped = this.waiting.filter(q => q.car === c.id && q.o === p.o && q.dir === p.dir).length;
         let s = -this.costOf(c, extra);
         if (grouped >= CFG.cap) s -= 200;
@@ -259,10 +272,11 @@
       }
       p.car = best.id;
     }
-    manualAssign(f, dir, carId) {
+    manualAssign(f, dir, carId, bank) {
       const c = this.cars[carId]; if (!c || c.oos) return false;
-      if (!this.waiting.some(p => p.o === f && p.dir === dir)) return false;
-      this.assign[this.key(f, dir)] = carId; return true;
+      if (bank === undefined) { const p0 = this.waiting.find(p => p.o === f && p.dir === dir && (this.banks <= 1 || p.bank === c.bank)); if (!p0) return false; bank = p0.bank; }
+      if (!this.waiting.some(p => p.o === f && p.dir === dir && p.bank === bank)) return false;
+      this.assign[this.key(f, dir, bank)] = carId; return true;
     }
 
     // ---------- car logic ----------
@@ -274,7 +288,7 @@
         for (const p of this.waiting) if (p.car === c.id) { const e = g(p.o); if (p.dir > 0) e.u = true; else e.d = true; }
       } else {
         for (const k in this.assign) if (this.assign[k] === c.id) {
-          const e = g(k >> 1); if (k & 1) e.u = true; else e.d = true;
+          const e = g(this.kF(k)); if (this.kD(k) > 0) e.u = true; else e.d = true;
         }
       }
       return fl;
@@ -310,7 +324,7 @@
       let nOut = 0, nIn = 0;
       // discharge
       const stay = [];
-      for (const p of c.riders) { if (p.d === f) { p.tDone = this.t; this.done.push(p); nOut++; } else stay.push(p); }
+      for (const p of c.riders) { if (p.d === f) { p.tDone = this.t; this.done.push(p); nOut++; if (p.fin) { const q = { id: this.nextId++, o: 0, d: p.fin, dir: 1, t0: this.t, tBoard: null, tDone: null, car: -1, bank: this.banks > 1 ? this.bankOf(p.fin) : 0, fin: null }; this.waiting.push(q); this.newPax(q); } } else stay.push(p); }
       c.riders = stay; c.served += nOut;
       if (c.oos) { // eject everybody to this floor
         for (const p of c.riders) { p.o = f; p.dir = p.d > f ? 1 : -1; p.car = -1; this.waiting.push(p); this.newPax(p); }
@@ -318,7 +332,7 @@
       }
       const fl = this.stopFlags(c);
       // include waiting pax at this floor for direction decision
-      const here = this.waiting.filter(p => p.o === f && (this.policy === 'dest' ? p.car === c.id : true));
+      const here = this.waiting.filter(p => p.o === f && this.can(c, p) && (this.policy === 'dest' ? p.car === c.id : true));
       if (this.policy !== 'dest') {
         const e = fl[f] = fl[f] || { u: false, d: false, x: false };
         for (const p of here) if (p.dir > 0) e.u = true; else e.d = true;
@@ -351,18 +365,18 @@
       this.cleanAssign();
       // leftovers: free the assignment so they are reassigned
       for (const dd of [1, -1]) {
-        const k = this.key(f, dd);
-        if (this.assign[k] === c.id && this.waiting.some(p => p.o === f && p.dir === dd)) {
+        const k = this.key(f, dd, c.bank);
+        if (this.assign[k] === c.id && this.waiting.some(p => p.o === f && p.dir === dd && p.bank === c.bank)) {
           delete this.assign[k];
-          if (this.policy !== 'manual' && this.policy !== 'dest') this.assignCall(f, dd);
+          if (this.policy !== 'manual' && this.policy !== 'dest') this.assignCall(f, dd, c.bank);
         }
       }
       if (this.policy === 'dest') for (const p of this.waiting) if (p.o === f && p.car === c.id && c.riders.length >= CFG.cap) { /* wait for the next trip */ }
     }
     cleanAssign() {
       for (const k of Object.keys(this.assign)) {
-        const f = k >> 1, dir = (k & 1) ? 1 : -1;
-        if (!this.waiting.some(p => p.o === f && p.dir === dir)) delete this.assign[k];
+        const f = this.kF(k), dir = this.kD(k), bk = this.kB(k);
+        if (!this.waiting.some(p => p.o === f && p.dir === dir && p.bank === bk)) delete this.assign[k];
       }
     }
 
@@ -388,7 +402,7 @@
         // late arrivals at this floor can board while open
         if (c.door >= 1 && !c.oos) {
           const f = c.pos;
-          const here = this.waiting.filter(p => p.o === f && (this.policy === 'dest' ? p.car === c.id : (c.dir === 0 || p.dir === c.dir)) && (c.dir === 0 || p.dir === c.dir));
+          const here = this.waiting.filter(p => p.o === f && this.can(c, p) && (this.policy === 'dest' ? p.car === c.id : (c.dir === 0 || p.dir === c.dir)) && (c.dir === 0 || p.dir === c.dir));
           if (here.length && c.riders.length < CFG.cap) {
             if (c.dir === 0) c.dir = here[0].dir;
             this.board(c, f, here, c.dir); c.timer = Math.max(c.timer, 0.8 + CFG.perPax * c.boarded);
@@ -405,7 +419,7 @@
         c.door = Math.max(0, c.door - dt / CFG.door);
         if (!c.oos) {
           const f = c.pos;
-          const here = this.waiting.filter(p => p.o === f && (this.policy === 'dest' ? p.car === c.id : true) && (c.dir === 0 || p.dir === c.dir) && c.riders.length < CFG.cap);
+          const here = this.waiting.filter(p => p.o === f && this.can(c, p) && (this.policy === 'dest' ? p.car === c.id : true) && (c.dir === 0 || p.dir === c.dir) && c.riders.length < CFG.cap);
           if (here.length && c.door > 0.3) { c.ph = 'open'; c.timer = 0.6; return; }
         }
         if (c.door <= 0) { c.ph = 'idle'; }
@@ -418,7 +432,7 @@
         const f = Math.round(c.pos);
         if (fl[f] && (fl[f].u || fl[f].d)) {
           // a call here for me
-          const here = this.waiting.filter(p => p.o === f && (this.policy === 'dest' ? p.car === c.id : true));
+          const here = this.waiting.filter(p => p.o === f && this.can(c, p) && (this.policy === 'dest' ? p.car === c.id : true));
           if (fl[f].x) { this.arrive(c, f); return; }
           if (here.length && c.riders.length < CFG.cap) {
             const fl3 = JSON.parse(JSON.stringify(fl));
@@ -512,7 +526,7 @@
       // unassigned calls (after out-of-service etc.)
       if (this.policy !== 'manual' && this.policy !== 'dest') {
         const seen = {};
-        for (const p of this.waiting) { const k = this.key(p.o, p.dir); if (!seen[k] && this.assign[k] === undefined) { seen[k] = 1; this.assignCall(p.o, p.dir); } }
+        for (const p of this.waiting) { const k = this.key(p.o, p.dir, p.bank); if (!seen[k] && this.assign[k] === undefined) { seen[k] = 1; this.assignCall(p.o, p.dir, p.bank); } }
       }
       if (Math.abs(this.t / 3 - Math.round(this.t / 3)) < DT / 6) this.reassign();
       for (const c of this.cars) this.stepCar(c);

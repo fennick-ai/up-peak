@@ -17,10 +17,10 @@
   ];
   const PARK = [['stay', 'Stay put'], ['lobby', 'To lobby'], ['spread', 'Spread out']];
   const SPEEDS = [[0, 'II'], [1, '1×'], [4, '4×'], [16, '16×'], [64, '64×']];
-  const CLOCKS = { 1: [8 * 60 + 20, 1], 2: [11 * 60 + 50, 1], 3: [16 * 60 + 55, 1], 4: [8 * 60, 28.5], 5: [8 * 60 + 40, 1], 0: [8 * 60, 1] };
+  const CLOCKS = { 6: [8 * 60 + 10, 1], 1: [8 * 60 + 20, 1], 2: [11 * 60 + 50, 1], 3: [16 * 60 + 55, 1], 4: [8 * 60, 28.5], 5: [8 * 60 + 40, 1], 0: [8 * 60, 1] };
 
   let level = null, sim = null, speed = 0, started = false, ended = false;
-  let policy = 'nearest', parking = 'stay', hold = 0;
+  let policy = 'nearest', parking = 'stay', hold = 0, banks = 1;
   let selCall = null, blink = 0, soundOn = true, actx = null;
   let samples = [], lastSample = 0, lastBoardCount = 0, lastBoardWait = 0;
   let prevPh = [], flashMsgs = [];
@@ -62,6 +62,8 @@
     });
     const ke = $('parking'); ke.innerHTML = '';
     PARK.forEach(([id, name]) => { const b = document.createElement('button'); b.textContent = name; b.dataset.id = id; b.onclick = () => { parking = id; if (sim) sim.parking = id; refreshPanel(); }; ke.appendChild(b); });
+    const be = $('banks'); be.innerHTML = '';
+    [['1', 'One zone'], ['2', 'Two banks'], ['3', 'Three']].forEach(([v, name]) => { const b = document.createElement('button'); b.textContent = name; b.dataset.v = v; b.onclick = () => { banks = +v; if (sim) sim.setBanks(banks); banks = sim ? sim.banks : banks; refreshPanel(); }; be.appendChild(b); });
     const se = $('speeds'); se.innerHTML = '';
     SPEEDS.forEach(([v, name]) => { const b = document.createElement('button'); b.textContent = name; b.dataset.v = v; b.onclick = () => setSpeed(v); se.appendChild(b); });
     $('hold').oninput = e => { hold = +e.target.value; if (sim) sim.hold = hold; refreshPanel(); };
@@ -76,6 +78,8 @@
     for (const b of $('speeds').children) b.classList.toggle('on', +b.dataset.v === speed);
     $('policyNote').textContent = POL.find(p => p[0] === policy)[2];
     $('holdV').textContent = hold + 's';
+    for (const b of $('banks').children) { b.classList.toggle('on', +b.dataset.v === banks); b.disabled = !!sim && +b.dataset.v > sim.cars.length; b.style.opacity = b.disabled ? .35 : 1; }
+    $('bankNote').textContent = banks === 1 ? 'Every car serves every floor.' : 'Cars take turns to belong to a bank. A bank serves the lobby and its own band of floors only, so its trips are shorter and stop less often. Trips between bands change cars at the lobby.';
     $('hold').value = hold;
     const cb = $('carbtns');
     if (sim) {
@@ -103,7 +107,7 @@
   }
   function startLevel(lv) {
     level = scnFor(lv);
-    sim = new Sim(level, { policy, parking, hold });
+    sim = new Sim(level, { policy, parking, hold }); banks = 1; sim.setBanks(1);
     started = false; ended = false; speed = 0; selCall = null; samples = []; lastSample = 0; lastBoardCount = 0; lastBoardWait = 0; prevPh = sim.cars.map(c => c.ph); flashMsgs = [];
     $('carbtns').innerHTML = '';
     $('levelname').textContent = lv.id ? 'Level ' + lv.id + ' · ' + lv.name : 'Sandbox';
@@ -140,11 +144,11 @@
     }
     const p = level.par;
     showOverlay('<h2>' + lv.id + '. ' + lv.name + '</h2><p>' + lv.blurb + '</p><p style="color:var(--dim);font-size:13px">' + lv.floors + ' floors · ' + lv.cars + ' cars · ' + lv.duration + ' minutes of shift. You can change dispatcher, parking, lobby hold and which cars are working at any moment. ' +
-      (p ? 'Cost for one star ≤ ' + p[2] + ', two ≤ ' + p[1] + ', three ≤ ' + p[0] + '.' : '') + '</p><div class="row"><button id="bGo" class="primary">Start the shift</button><button id="bMenu">Levels</button></div>');
+      (lv.tip ? '</p><p style="color:var(--amber);font-size:13.5px">Tip: ' + lv.tip + '</p><p style="color:var(--dim);font-size:13px">' : '') + (p ? 'Cost for one star ≤ ' + p[2] + ', two ≤ ' + p[1] + ', three ≤ ' + p[0] + '.' : '') + '</p><div class="row"><button id="bGo" class="primary">Start the shift</button><button id="bMenu">Levels</button></div>');
     $('bGo').onclick = beginRun; $('bMenu').onclick = showMenu;
   }
   function sl(k, name, lo, hi) { return '<label>' + name + ' <b id="sv_' + k + '" class="mono">' + sandbox[k] + '</b><input type="range" id="sb_' + k + '" min="' + lo + '" max="' + hi + '" value="' + sandbox[k] + '"></label>'; }
-  function startLevel0() { level = scnFor({ id: 0 }); sim = new Sim(level, { policy, parking, hold }); prevPh = sim.cars.map(c => c.ph); $('carbtns').innerHTML = ''; resize(); refreshPanel(); beginRun(); }
+  function startLevel0() { level = scnFor({ id: 0 }); sim = new Sim(level, { policy, parking, hold }); banks = 1; prevPh = sim.cars.map(c => c.ph); $('carbtns').innerHTML = ''; resize(); refreshPanel(); beginRun(); }
   function beginRun() { hideOverlay(); started = true; speed = 1; audio(); refreshPanel(); updateHint(); }
 
   function parOf(lv) { return lv.par; }
@@ -170,13 +174,13 @@
     setTimeout(() => {
       const rows = [];
       for (const [id, name] of POL.filter(p => p[0] !== 'manual').map(p => [p[0], p[1]])) {
-        const r = new Sim(level, { policy: id, parking, hold }).runAll();
+        const sm = new Sim(level, { policy: id, parking, hold }); sm.setBanks(banks); const r = sm.runAll();
         rows.push({ name, w: r.avgWait, l: r.pctLong, c: r.cost });
       }
       rows.push({ name: 'You', w: st.avgWait, l: st.pctLong, c: st.cost, me: true });
       rows.sort((a, b) => a.c - b.c);
       const mx = Math.max(...rows.map(r => r.c));
-      let t = '<p style="margin:12px 0 0;color:var(--dim);font-size:13px">Same traffic, each dispatcher on its own with your idle/hold settings:</p><table><tr><th></th><th>wait</th><th>&gt;60 s</th><th>cost</th><th></th></tr>';
+      let t = '<p style="margin:12px 0 0;color:var(--dim);font-size:13px">Same traffic, each dispatcher on its own with your idle, hold and bank settings:</p><table><tr><th></th><th>wait</th><th>&gt;60 s</th><th>cost</th><th></th></tr>';
       rows.forEach(r => t += '<tr class="' + (r.me ? 'me' : '') + '"><td>' + r.name + '</td><td>' + r.w.toFixed(1) + '</td><td>' + r.l.toFixed(0) + '%</td><td>' + r.c.toFixed(1) + '</td><td><span class="bar" style="width:' + (r.c / mx * 120).toFixed(0) + 'px"></span></td></tr>');
       const el = $('cmp'); if (el) el.innerHTML = t + '</table>';
     }, 30);
@@ -190,7 +194,7 @@
     const cw = $('chart').parentElement.clientWidth;
     chart.width = Math.max(100, chart.clientWidth * dpr); chart.height = 90 * dpr;
     const N = sim ? sim.N : 12, nc = sim ? sim.cars.length : 3;
-    const top = 44, bot = 12;
+    const top = 54, bot = 12;
     const fh = (H - top - bot) / N;
     const sw = Math.max(34, Math.min(70, (W * 0.5) / nc));
     const x1 = W - 16, x0 = x1 - nc * sw;
@@ -217,6 +221,7 @@
       ctx.fillStyle = f === 0 ? '#e6c76e' : '#8a7c62'; ctx.textAlign = 'right';
       ctx.fillText(labelFloor(f), 36, y + fh / 2);
     }
+    if (sim.banks > 1) for (let f = 1; f < N; f++) { const b = sim.bankOf(f); ctx.fillStyle = CAR_COL[b]; ctx.globalAlpha = 0.55; ctx.fillRect(41, yRow(f) + 1, 3, fh - 2); ctx.globalAlpha = 1; }
     // shafts
     for (let i = 0; i < L.nc; i++) {
       const x = L.x0 + i * L.sw;
@@ -256,7 +261,13 @@
       for (const dir of [1, -1]) {
         if (f === N - 1 && dir > 0) continue; if (f === 0 && dir < 0) continue;
         const lit = list.some(p => p.dir === dir) && sim.policy !== 'dest';
-        const key = sim.key(f, dir), as = sim.assign[key];
+        let as = undefined, unas = false;
+        for (let bb = 0; bb < Math.max(1, sim.banks); bb++) {
+          if (!list.some(p => p.dir === dir && p.bank === bb)) continue;
+          const a = sim.assign[sim.key(f, dir, bb)];
+          if (a === undefined) unas = true; else if (as === undefined) as = a;
+        }
+        if (unas) as = undefined;
         const cx = L.lampX + 6, cy = y + fh * (dir > 0 ? 0.32 : 0.68), s = Math.max(3.5, Math.min(7, fh * 0.22));
         let col = '#3a3026';
         if (lit) {
@@ -306,15 +317,18 @@
       ctx.globalAlpha = 1;
       // header
       const hx = L.x0 + i * L.sw + L.sw / 2;
-      ctx.fillStyle = c.oos ? '#7a2a1a' : c.off ? '#2a231b' : '#100d0a'; ctx.fillRect(hx - L.sw / 2 + 3, 6, L.sw - 6, 32);
-      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(hx - L.sw / 2 + 3.5, 6.5, L.sw - 7, 31);
+      ctx.fillStyle = c.oos ? '#7a2a1a' : c.off ? '#2a231b' : '#100d0a'; ctx.fillRect(hx - L.sw / 2 + 3, 6, L.sw - 6, 42);
+      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(hx - L.sw / 2 + 3.5, 6.5, L.sw - 7, 41);
       ctx.fillStyle = col; ctx.font = 'bold 15px Georgia'; ctx.textAlign = 'left'; ctx.fillText(LET[i], hx - L.sw / 2 + 9, 22);
       ctx.font = '12px ui-monospace,monospace'; ctx.textAlign = 'center';
       ctx.fillStyle = '#ffb02e'; const arrow = c.oos ? '✕' : c.off ? 'zz' : c.dir > 0 ? '▲' : c.dir < 0 ? '▼' : '•';
       ctx.fillText(arrow, hx + L.sw / 2 - 13, 22);
       // load bar
-      ctx.fillStyle = '#2a231b'; ctx.fillRect(hx - L.sw / 2 + 8, 30, L.sw - 16, 4);
-      ctx.fillStyle = c.riders.length >= CFG.cap ? '#e05a47' : col; ctx.fillRect(hx - L.sw / 2 + 8, 30, (L.sw - 16) * c.riders.length / CFG.cap, 4);
+      ctx.fillStyle = '#2a231b'; ctx.fillRect(hx - L.sw / 2 + 8, 40, L.sw - 16, 4);
+      ctx.fillStyle = c.riders.length >= CFG.cap ? '#e05a47' : col; ctx.fillRect(hx - L.sw / 2 + 8, 40, (L.sw - 16) * c.riders.length / CFG.cap, 4);
+      ctx.font = '10px ui-monospace,monospace'; ctx.fillStyle = '#9b9078'; ctx.textAlign = 'center';
+      if (sim.banks > 1) { const band = (L.N - 1) / sim.banks, lo = Math.floor(c.bank * band) + 1, hi = Math.min(L.N - 1, Math.floor((c.bank + 1) * band)); ctx.fillText(lo + '–' + hi, hx, 33); }
+      else ctx.fillText(c.served + ' ✓', hx, 33);
     }
     // time line label
     ctx.textAlign = 'left'; ctx.fillStyle = '#6d5f46'; ctx.font = '11px ui-monospace,monospace';
