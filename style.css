@@ -67,3 +67,4 @@ tr.me td{color:var(--amber);font-weight:bold}
   #levelname{display:none}
   .card{padding:16px}
 }
+.brand{white-space:nowrap}@media (max-width:820px){.brand{font-size:12px;letter-spacing:.12em}#bar{gap:8px;padding:6px 10px}}
