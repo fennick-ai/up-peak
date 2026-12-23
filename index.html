@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Up Peak — run the lifts</title>
+<meta name="description" content="An elevator group-control game. Choose how the lifts decide who goes where, then watch a building's rush hour obey — or not.">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div id="app">
+  <header id="bar">
+    <div class="brand"><span class="mark">▲▼</span> UP PEAK</div>
+    <div id="clock" class="mono">08:00</div>
+    <div id="levelname"></div>
+    <div class="spacer"></div>
+    <button id="btnSound" title="Sound on/off">♪</button>
+    <button id="btnMenu">Levels</button>
+  </header>
+  <main id="stage">
+    <div id="canvaswrap"><canvas id="cv"></canvas><div id="hint"></div></div>
+    <aside id="panel">
+      <section>
+        <h3>Dispatcher</h3>
+        <div id="policies" class="seg"></div>
+        <p id="policyNote" class="note"></p>
+      </section>
+      <section>
+        <h3>Idle cars</h3>
+        <div id="parking" class="seg small"></div>
+        <label class="slider">Lobby hold <span id="holdV" class="mono">10s</span>
+          <input type="range" id="hold" min="0" max="30" step="1" value="10"></label>
+      </section>
+      <section>
+        <h3>Cars in service <span class="dim">(click a car to rest it)</span></h3>
+        <div id="carbtns"></div>
+      </section>
+      <section>
+        <h3>Speed</h3>
+        <div id="speeds" class="seg small"></div>
+      </section>
+      <section id="live">
+        <h3>Live</h3>
+        <div class="stats">
+          <div><b id="sWait" class="mono">–</b><span>avg wait</span></div>
+          <div><b id="sQ" class="mono">–</b><span>waiting</span></div>
+          <div><b id="sLong" class="mono">–</b><span>over 60 s</span></div>
+          <div><b id="sCost" class="mono">–</b><span>cost</span></div>
+        </div>
+        <canvas id="chart" height="90"></canvas>
+        <div id="events"></div>
+      </section>
+    </aside>
+  </main>
+  <div id="overlay"></div>
+</div>
+<script src="sim.js"></script>
+<script src="levels.js"></script>
+<script src="game.js"></script>
+</body></html>
